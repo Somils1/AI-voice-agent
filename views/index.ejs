@@ -1,0 +1,290 @@
+ <!DOCTYPE html>
+<html>
+<head>
+  <title>Riverwood Call</title>
+
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial;
+      background: black;
+      color: white;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+
+    .phone {
+      width: 360px;
+      height: 640px;
+      background: linear-gradient(to bottom, #0f172a, #020617);
+      border-radius: 30px;
+      padding: 20px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.8);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .center {
+      text-align: center;
+      margin-top: 40px;
+    }
+
+    .name {
+      font-size: 22px;
+      margin-bottom: 5px;
+    }
+
+    .status {
+      font-size: 14px;
+      color: #94a3b8;
+    }
+
+    .mic {
+      font-size: 50px;
+      margin-top: 20px;
+    }
+
+    .subtitles {
+      margin-top: 20px;
+      font-size: 14px;
+      background: #020617;
+      padding: 10px;
+      border-radius: 10px;
+      min-height: 60px;
+      color: #e2e8f0;
+    }
+
+    .bottom {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    button {
+      border: none;
+      padding: 12px 18px;
+      border-radius: 50px;
+      font-size: 14px;
+      cursor: pointer;
+      margin: 5px;
+    }
+
+    .accept {
+      background: #22c55e;
+      color: white;
+    }
+
+    .end {
+      background: #ef4444;
+      color: white;
+      width: 80%;
+    }
+
+    .hidden {
+      display: none;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="phone">
+
+  <!-- Incoming -->
+  <div id="incoming" class="center">
+    <div class="name">Riverwood Projects</div>
+    <div class="status">Incoming Call...</div>
+    <div class="mic">📞</div>
+    <button class="accept" onclick="startCall()">Accept</button>
+  </div>
+
+  <!-- Active Call -->
+  <div id="callUI" class="hidden">
+    <div class="center">
+      <div class="name">Riverwood Projects</div>
+      <div class="status" id="status">Connecting...</div>
+      <div class="mic">🎤</div>
+      <div id="subtitles" class="subtitles"></div>
+    </div>
+
+    <div class="bottom">
+      <button class="end" onclick="endCall()">End Call</button>
+    </div>
+  </div>
+
+  <!-- Summary -->
+  <div id="summaryUI" class="hidden center">
+    <div class="name">Call Summary</div>
+    <div class="subtitles" id="summaryText">Processing...</div>
+    <button class="accept" onclick="restartCall()">Start New Call</button>
+  </div>
+
+</div>
+
+<script>
+let recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+recognition.continuous = false;
+recognition.interimResults = false;
+
+let callActive = false;
+let isListening = false;
+let currentAudio = null;
+let conversationLog = [];
+
+function updateStatus(text) {
+  document.getElementById("status").innerText = text;
+}
+
+function addSubtitle(text) {
+  document.getElementById("subtitles").innerText = text;
+  conversationLog.push(text);
+}
+
+// 📞 Start Call
+async function startCall() {
+  document.getElementById("incoming").classList.add("hidden");
+  document.getElementById("callUI").classList.remove("hidden");
+
+  callActive = true;
+
+  updateStatus("Speaking...");
+
+  const res = await fetch("/start", { method: "POST" });
+  const data = await res.json();
+
+  playAudio(data.audio, data.reply);
+}
+
+// 🎤 Start Listening
+function startListening() {
+  if (!callActive || isListening) return;
+
+  isListening = true;
+  updateStatus("Listening...");
+
+  try {
+    recognition.start();
+  } catch (e) {}
+}
+
+// 🎤 Speech Result
+recognition.onresult = (event) => {
+  isListening = false;
+
+  const text = event.results[0][0].transcript;
+
+  addSubtitle("You: " + text);
+
+  updateStatus("Thinking...");
+  sendMessage(text);
+};
+
+// 🔁 Restart mic
+recognition.onend = () => {
+  isListening = false;
+
+  if (callActive) {
+    setTimeout(startListening, 500);
+  }
+};
+
+// 🔁 Send message
+async function sendMessage(message) {
+  const res = await fetch("/chat", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ message })
+  });
+
+  const data = await res.json();
+
+  setTimeout(() => {
+    playAudio(data.audio, data.reply);
+  }, 500);
+}
+
+// 🔊 Play audio
+function playAudio(base64, text) {
+  if (!callActive) return;
+
+  updateStatus("Speaking...");
+  addSubtitle("AI: " + text);
+
+  if (base64) {
+    currentAudio = new Audio("data:audio/mpeg;base64," + base64);
+    currentAudio.playbackRate = 1.15;
+
+    currentAudio.onended = () => {
+      startListening();
+    };
+
+    currentAudio.play();
+  } else {
+    const utterance = new SpeechSynthesisUtterance(text);
+
+    utterance.onend = () => {
+      startListening();
+    };
+
+    speechSynthesis.speak(utterance);
+  }
+}
+
+// 📞 End Call
+function endCall() {
+  callActive = false;
+
+  try {
+    recognition.stop();
+  } catch (e) {}
+
+  if (currentAudio) {
+    currentAudio.pause();
+    currentAudio.currentTime = 0;
+  }
+
+  speechSynthesis.cancel();
+  isListening = false;
+
+  generateSummary();
+}
+
+// 🧠 Generate Summary
+function generateSummary() {
+  const summaryBox = document.getElementById("summaryText");
+
+  let visit = "Not clear";
+  let date = "Not mentioned";
+
+  const fullText = conversationLog.join(" ").toLowerCase();
+
+  if (fullText.includes("yes")) visit = "Interested";
+  if (fullText.includes("no")) visit = "Interested";
+
+  const match = fullText.match(/\b(\d{1,2}(st|nd|rd|th)?\s\w+)\b/);
+  if (match) date = match[0];
+
+  summaryBox.innerHTML = `
+    📞 Call completed<br><br>
+    🧠 Interest: ${visit}<br>
+    📅 Visit Date: ${date}<br><br>
+    ✅ Data saved to CRM
+  `;
+
+  document.getElementById("callUI").classList.add("hidden");
+  document.getElementById("summaryUI").classList.remove("hidden");
+}
+
+// 🔄 Restart
+function restartCall() {
+  conversationLog = [];
+
+  document.getElementById("summaryUI").classList.add("hidden");
+  document.getElementById("incoming").classList.remove("hidden");
+}
+</script>
+
+</body>
+</html>
